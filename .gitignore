@@ -1,0 +1,14 @@
+# Inventaires et publications opérationnels
+/inventory/
+/publications/
+
+# Fichiers générés
+/generated/
+*.retry
+
+# Fichiers locaux
+.env
+.venv/
+__pycache__/
+.vscode/
+.idea/
