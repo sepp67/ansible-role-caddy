@@ -1,0 +1,9 @@
+---
+domain: matrix.example.org
+backend:
+  host: 192.0.2.30
+  port: 8008
+
+ports:
+  - 443
+  - 8448

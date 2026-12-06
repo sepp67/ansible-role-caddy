@@ -1,0 +1,5 @@
+---
+domain: www.example.org
+backend:
+  host: 192.0.2.10
+  port: 8080

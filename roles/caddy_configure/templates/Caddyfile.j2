@@ -1,0 +1,55 @@
+#jinja2: lstrip_blocks: True
+{% macro log_output(file, params) %}
+		output file /var/log/caddy/{{ file }} {
+			roll_size {{ params.roll_size }}
+			roll_keep {{ params.roll_keep }}
+			roll_keep_for {{ params.roll_keep_for }}
+	{% if not params.compress | bool %}
+			roll_uncompressed
+	{% endif %}
+		}
+		format json
+{%- endmacro %}
+# Fichier généré par Ansible (rôle caddy_configure).
+# Toute modification manuelle sera écrasée à la prochaine convergence.
+
+{
+	admin localhost:2019
+{% if caddy_acme_email | length > 0 %}
+	email {{ caddy_acme_email }}
+{% endif %}
+	log {
+{{ log_output('caddy.log', caddy_log_runtime) }}
+	}
+}
+
+(access_log) {
+	log {
+{{ log_output('access.log', caddy_log_access) }}
+	}
+}
+{% for pub in caddy_configure_publications %}
+
+{% for port in pub.ports | default([443]) | sort %}
+{{ pub.domain if port == 443 else pub.domain ~ ':' ~ port }}{{ ', ' if not loop.last else ' {' }}
+{%- endfor %}
+
+	import access_log
+{% for redirect in pub.redirects | default([]) %}
+	redir {{ redirect.path }} {{ redirect.target }} {{ redirect.status_code }}
+{% endfor %}
+{% for route in pub.routes | default([]) %}
+
+	handle {{ route.path }} {
+	{% if route.strip_prefix | default(false) %}
+		uri strip_prefix {{ route.path | regex_replace('/?\*$', '') }}
+	{% endif %}
+		reverse_proxy {{ route.backend.host }}:{{ route.backend.port }}
+	}
+{% endfor %}
+
+	handle {
+		reverse_proxy {{ pub.backend.host }}:{{ pub.backend.port }}
+	}
+}
+{% endfor %}

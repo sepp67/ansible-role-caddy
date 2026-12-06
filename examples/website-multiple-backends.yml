@@ -1,0 +1,18 @@
+---
+domain: application.example.org
+backend:
+  host: 192.0.2.10
+  port: 8080
+
+routes:
+  - path: /app/*
+    strip_prefix: true
+    backend:
+      host: 192.0.2.11
+      port: 8080
+
+  - path: /api/*
+    strip_prefix: false
+    backend:
+      host: 192.0.2.12
+      port: 8000

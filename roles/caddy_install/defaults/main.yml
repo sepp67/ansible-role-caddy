@@ -1,0 +1,12 @@
+---
+# Version du paquet APT « caddy ».
+# Vide : dernière version stable disponible lors de la première installation,
+# puis aucune mise à jour lors des convergences ordinaires.
+# Renseignée (ex. "2.10.2") : cette version exacte est installée, y compris
+# par mise à jour ou rétrogradation du paquet déjà présent.
+caddy_version: ""
+
+# Mise à jour explicite vers la dernière version disponible du dépôt.
+# Sans effet si caddy_version est renseignée. À passer ponctuellement :
+#   ansible-playbook install.yml -e caddy_upgrade=true
+caddy_upgrade: false

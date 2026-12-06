@@ -1,0 +1,85 @@
+---
+- name: Vérifier que la cible est une distribution Debian
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'Debian'
+    fail_msg: "Le rôle caddy_install ne prend en charge que Debian."
+    quiet: true
+
+- name: Installer les prérequis du dépôt APT
+  ansible.builtin.apt:
+    name: ca-certificates
+    state: present
+
+- name: Créer le répertoire des clés APT
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Télécharger la clé de signature du dépôt Caddy
+  ansible.builtin.get_url:
+    url: https://dl.cloudsmith.io/public/caddy/stable/gpg.key
+    dest: /etc/apt/keyrings/caddy-stable.asc
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Déclarer le dépôt APT officiel de Caddy
+  ansible.builtin.template:
+    src: caddy-stable.sources.j2
+    dest: /etc/apt/sources.list.d/caddy-stable.sources
+    owner: root
+    group: root
+    mode: "0644"
+  register: caddy_install_repository
+
+# Avant l'installation du paquet : un Caddyfile absent signifie une première
+# installation. Le paquet dépose alors sa configuration par défaut, qui sera
+# remplacée par la configuration initiale minimale.
+- name: Détecter un Caddyfile existant
+  ansible.builtin.stat:
+    path: /etc/caddy/Caddyfile
+  register: caddy_install_caddyfile_before
+
+- name: Installer le paquet Caddy
+  ansible.builtin.apt:
+    name: "{{ 'caddy=' ~ caddy_version if caddy_version | length > 0 else 'caddy' }}"
+    state: "{{ 'latest' if (caddy_upgrade | bool and caddy_version | length == 0) else 'present' }}"
+    allow_downgrade: "{{ caddy_version | length > 0 }}"
+    update_cache: "{{ caddy_install_repository is changed or caddy_upgrade | bool or caddy_version | length > 0 }}"
+
+- name: Déposer la configuration initiale minimale (première installation)
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: /etc/caddy/Caddyfile
+    owner: root
+    group: caddy
+    mode: "0644"
+    validate: caddy validate --config %s --adapter caddyfile
+  when: not caddy_install_caddyfile_before.stat.exists
+  register: caddy_install_initial_config
+
+- name: Créer le répertoire des journaux
+  ansible.builtin.file:
+    path: /var/log/caddy
+    state: directory
+    owner: caddy
+    group: caddy
+    mode: "0750"
+
+- name: Activer et démarrer le service Caddy
+  ansible.builtin.systemd_service:
+    name: caddy
+    enabled: true
+    state: started
+
+# Le paquet démarre le service avec sa configuration par défaut : la
+# configuration initiale minimale doit être appliquée explicitement.
+- name: Appliquer la configuration initiale minimale
+  ansible.builtin.systemd_service:
+    name: caddy
+    state: restarted
+  when: caddy_install_initial_config is changed

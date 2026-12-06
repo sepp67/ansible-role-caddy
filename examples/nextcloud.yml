@@ -1,0 +1,14 @@
+---
+domain: cloud.example.org
+backend:
+  host: 192.0.2.20
+  port: 8080
+
+redirects:
+  - path: /.well-known/carddav
+    target: /remote.php/dav/
+    status_code: 301
+
+  - path: /.well-known/caldav
+    target: /remote.php/dav/
+    status_code: 301

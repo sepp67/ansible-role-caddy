@@ -1,0 +1,146 @@
+---
+# Lecture et contrôle des fiches, exclusivement sur le contrôleur Ansible
+# (tests et lookups Jinja2 évalués localement). Aucune tâche de ce fichier ne
+# modifie la cible.
+
+- name: Vérifier le répertoire des publications
+  ansible.builtin.assert:
+    that:
+      - caddy_publications_dir is string
+      - caddy_publications_dir | length > 0
+      - caddy_publications_dir is abs
+      - caddy_publications_dir is directory
+    fail_msg: >-
+      caddy_publications_dir doit désigner un répertoire existant sur le
+      contrôleur, par un chemin absolu (valeur : '{{ caddy_publications_dir }}').
+    quiet: true
+
+- name: Lister les fiches YAML dans un ordre déterministe
+  ansible.builtin.set_fact:
+    caddy_configure_files: >-
+      {{ (query('ansible.builtin.fileglob', caddy_publications_dir ~ '/*.yml')
+          + query('ansible.builtin.fileglob', caddy_publications_dir ~ '/*.yaml'))
+         | sort }}
+
+- name: Vérifier la présence d'au moins une fiche
+  ansible.builtin.assert:
+    that:
+      - caddy_configure_files | length > 0
+    fail_msg: "Aucune fiche *.yml ou *.yaml dans {{ caddy_publications_dir }}."
+    quiet: true
+
+- name: Initialiser la liste des publications
+  ansible.builtin.set_fact:
+    caddy_configure_publications: []
+
+# Une erreur de syntaxe YAML interrompt la tâche sur la fiche concernée.
+- name: Charger les fiches
+  ansible.builtin.set_fact:
+    caddy_configure_publications: >-
+      {{ caddy_configure_publications + [lookup('ansible.builtin.file', item) | from_yaml] }}
+  loop: "{{ caddy_configure_files }}"
+  loop_control:
+    label: "{{ item | basename }}"
+
+- name: Contrôler les champs de premier niveau
+  ansible.builtin.assert:
+    that:
+      - item.1 is mapping
+      - item.1.keys() | difference(['domain', 'backend', 'ports', 'routes', 'redirects']) | length == 0
+      - item.1.domain is defined
+      - item.1.domain is string
+      - item.1.domain is match(caddy_configure_domain_regex)
+      - item.1.backend is defined
+      - item.1.backend is mapping
+      - item.1.backend.keys() | difference(['host', 'port']) | length == 0
+      - item.1.backend.host is defined
+      - item.1.backend.host is string
+      - item.1.backend.host is match(caddy_configure_host_regex)
+      - item.1.backend.host is not match('^[0-9.]+$') or item.1.backend.host is match(caddy_configure_ipv4_regex)
+      - item.1.backend.port is defined
+      - item.1.backend.port is integer
+      - item.1.backend.port is ge(1) and item.1.backend.port is le(65535)
+      - item.1.ports | default([443]) is sequence
+      - item.1.ports | default([443]) is not string
+      - item.1.ports | default([443]) | length > 0
+      - item.1.ports | default([443]) | reject('integer') | list | length == 0
+      - item.1.ports | default([443]) | select('lt', 1) | list | length == 0
+      - item.1.ports | default([443]) | select('gt', 65535) | list | length == 0
+      - 80 not in item.1.ports | default([443])
+      - item.1.ports | default([443]) | unique | length == item.1.ports | default([443]) | length
+      - item.1.routes | default([]) is sequence
+      - item.1.routes | default([]) is not string
+      - item.1.redirects | default([]) is sequence
+      - item.1.redirects | default([]) is not string
+    fail_msg: >-
+      Fiche {{ item.0 | basename }} invalide. Champs autorisés : domain
+      (nom DNS en minuscules), backend.host (IPv4 ou nom DNS), backend.port
+      (entier 1-65535), ports (liste non vide d'entiers 1-65535 distincts,
+      80 exclu), routes (liste), redirects (liste).
+    quiet: true
+  loop: "{{ caddy_configure_files | zip(caddy_configure_publications) | list }}"
+  loop_control:
+    label: "{{ item.0 | basename }}"
+
+- name: Contrôler l'unicité des domaines
+  ansible.builtin.assert:
+    that:
+      - caddy_configure_publications | map(attribute='domain') | select('equalto', item.domain) | list | length == 1
+    fail_msg: "Le domaine {{ item.domain }} est déclaré dans plusieurs fiches."
+    quiet: true
+  loop: "{{ caddy_configure_publications }}"
+  loop_control:
+    label: "{{ item.domain }}"
+
+- name: Contrôler les routes
+  ansible.builtin.assert:
+    that:
+      - item.1 is mapping
+      - item.1.keys() | difference(['path', 'backend', 'strip_prefix']) | length == 0
+      - item.1.path is defined
+      - item.1.path is string
+      - item.1.path is match(caddy_configure_path_regex)
+      - item.1.backend is defined
+      - item.1.backend is mapping
+      - item.1.backend.keys() | difference(['host', 'port']) | length == 0
+      - item.1.backend.host is defined
+      - item.1.backend.host is string
+      - item.1.backend.host is match(caddy_configure_host_regex)
+      - item.1.backend.host is not match('^[0-9.]+$') or item.1.backend.host is match(caddy_configure_ipv4_regex)
+      - item.1.backend.port is defined
+      - item.1.backend.port is integer
+      - item.1.backend.port is ge(1) and item.1.backend.port is le(65535)
+      - item.1.strip_prefix | default(false) is boolean
+      - item.0.routes | map(attribute='path') | select('equalto', item.1.path) | list | length == 1
+    fail_msg: >-
+      Route invalide dans {{ item.0.domain }} : {{ item.1 }}. Attendu : path
+      (chemin commençant par /, sans espace, accolade ni guillemet, unique
+      dans la fiche), backend.host, backend.port, strip_prefix (booléen).
+    quiet: true
+  loop: "{{ caddy_configure_publications | subelements('routes', skip_missing=true) }}"
+  loop_control:
+    label: "{{ item.0.domain }} {{ item.1.path | default('?') }}"
+
+- name: Contrôler les redirections
+  ansible.builtin.assert:
+    that:
+      - item.1 is mapping
+      - item.1.keys() | difference(['path', 'target', 'status_code']) | length == 0
+      - item.1.path is defined
+      - item.1.path is string
+      - item.1.path is match(caddy_configure_path_regex)
+      - item.1.target is defined
+      - item.1.target is string
+      - item.1.target is match(caddy_configure_target_regex)
+      - item.1.status_code is defined
+      - item.1.status_code is integer
+      - item.1.status_code in [301, 302, 303, 307, 308]
+      - item.0.redirects | map(attribute='path') | select('equalto', item.1.path) | list | length == 1
+    fail_msg: >-
+      Redirection invalide dans {{ item.0.domain }} : {{ item.1 }}. Attendu :
+      path (chemin commençant par /, unique dans la fiche), target (sans
+      espace, accolade ni guillemet), status_code (301, 302, 303, 307 ou 308).
+    quiet: true
+  loop: "{{ caddy_configure_publications | subelements('redirects', skip_missing=true) }}"
+  loop_control:
+    label: "{{ item.0.domain }} {{ item.1.path | default('?') }}"

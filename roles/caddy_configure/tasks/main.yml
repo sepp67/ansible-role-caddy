@@ -1,0 +1,96 @@
+---
+# Étapes 1 et 2 : lecture et contrôle des fiches sur le contrôleur.
+# Aucune modification de la cible n'a lieu avant leur réussite.
+- name: Charger et contrôler les fiches de publication
+  ansible.builtin.import_tasks: publications.yml
+
+# Les fichiers de journaux sont créés au nom du compte de service avant la
+# validation : « caddy validate », exécuté en root, ouvre les fichiers de
+# journaux déclarés et les créerait sinon avec le propriétaire root.
+- name: Garantir les fichiers de journaux au nom du compte de service
+  ansible.builtin.file:
+    path: "/var/log/caddy/{{ item }}"
+    state: touch
+    owner: caddy
+    group: caddy
+    mode: "0640"
+    access_time: preserve
+    modification_time: preserve
+  loop:
+    - caddy.log
+    - access.log
+
+# Étapes 3 à 6 : génération, validation, remplacement, reload et rollback.
+- name: Déployer le Caddyfile
+  block:
+    - name: Générer, valider et installer le Caddyfile
+      ansible.builtin.template:
+        src: Caddyfile.j2
+        dest: /etc/caddy/Caddyfile
+        owner: root
+        group: caddy
+        mode: "0644"
+        backup: true
+        validate: caddy validate --config %s --adapter caddyfile
+      register: caddy_configure_caddyfile
+
+    - name: Recharger Caddy
+      ansible.builtin.systemd_service:
+        name: caddy
+        state: reloaded
+      when: caddy_configure_caddyfile is changed
+
+  rescue:
+    - name: Mémoriser l'erreur initiale
+      ansible.builtin.set_fact:
+        caddy_configure_error: "{{ ansible_failed_result.msg | default(ansible_failed_result) }}"
+
+    - name: Signaler l'échec avant remplacement du Caddyfile
+      ansible.builtin.fail:
+        msg: >-
+          Échec de la génération ou de la validation du Caddyfile. Le fichier
+          actif /etc/caddy/Caddyfile n'a pas été remplacé. Erreur :
+          {{ caddy_configure_error }}
+      when: caddy_configure_caddyfile is not changed
+
+    - name: Signaler l'impossibilité du rollback (aucune configuration précédente)
+      ansible.builtin.fail:
+        msg: >-
+          ÉCHEC DU DÉPLOIEMENT ET ROLLBACK IMPOSSIBLE : le reload a échoué et
+          aucune sauvegarde n'a été produite (pas de Caddyfile précédent).
+          Erreur : {{ caddy_configure_error }}
+      when: caddy_configure_caddyfile.backup_file is not defined
+
+    - name: Restaurer la configuration précédente
+      block:
+        - name: Restaurer le Caddyfile sauvegardé
+          ansible.builtin.copy:
+            src: "{{ caddy_configure_caddyfile.backup_file }}"
+            dest: /etc/caddy/Caddyfile
+            remote_src: true
+            owner: root
+            group: caddy
+            mode: "0644"
+
+        - name: Recharger la configuration restaurée
+          ansible.builtin.systemd_service:
+            name: caddy
+            state: reloaded
+
+      rescue:
+        - name: Signaler l'échec du rollback
+          ansible.builtin.fail:
+            msg: >-
+              ÉCHEC DU DÉPLOIEMENT ET ÉCHEC DU ROLLBACK. Erreur initiale :
+              {{ caddy_configure_error }}. Erreur du rollback :
+              {{ ansible_failed_result.msg | default(ansible_failed_result) }}.
+              Sauvegarde : {{ caddy_configure_caddyfile.backup_file }}.
+              Intervention manuelle requise.
+
+    - name: Signaler l'échec du déploiement après rollback
+      ansible.builtin.fail:
+        msg: >-
+          ÉCHEC DU DÉPLOIEMENT : le reload de la nouvelle configuration a
+          échoué. La configuration précédente
+          ({{ caddy_configure_caddyfile.backup_file }}) a été restaurée et
+          rechargée avec succès. Erreur initiale : {{ caddy_configure_error }}

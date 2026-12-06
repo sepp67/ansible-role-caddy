@@ -1,0 +1,22 @@
+---
+# Répertoire des fiches de publication, sur le contrôleur Ansible.
+# Obligatoire, chemin absolu. Exemple : "{{ playbook_dir }}/publications".
+caddy_publications_dir: ""
+
+# Adresse email transmise à l'autorité ACME. Vide : aucune adresse déclarée.
+caddy_acme_email: ""
+
+# Journal de fonctionnement (/var/log/caddy/caddy.log), incluant TLS et ACME.
+# En cas de surcharge, redéfinir l'ensemble des clés.
+caddy_log_runtime:
+  roll_size: 10MiB
+  roll_keep: 5
+  roll_keep_for: 168h
+  compress: true
+
+# Journal des requêtes HTTP (/var/log/caddy/access.log), toutes publications.
+caddy_log_access:
+  roll_size: 50MiB
+  roll_keep: 5
+  roll_keep_for: 168h
+  compress: true
