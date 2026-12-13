@@ -28,7 +28,7 @@ Les rôles sont indépendants des infrastructures consommatrices. Le rôle de co
 
 Chaque infrastructure dispose de son propre dépôt de déploiement, de son inventaire Ansible et de ses fiches de publication. Les chemins des publications sont fournis explicitement au rôle. Les fiches sont lues sur le contrôleur Ansible.
 
-Les inventaires opérationnels et les fiches réelles restent locaux et non suivis par Git. Aucun inventaire central des backends, aucune adresse réelle ni aucun secret ne doit être intégré au dépôt générique. Les fiches réelles doivent être sauvegardées indépendamment.
+Les inventaires non secrets et les fiches de publication réelles sont versionnés dans le dépôt de déploiement privé de chaque infrastructure. Aucune fiche réelle, aucun inventaire réel, aucun inventaire central des backends, aucune adresse réelle ni aucun secret ne doit être intégré au dépôt générique public. Les secrets ne doivent jamais être enregistrés en clair dans Git, y compris dans les dépôts privés.
 
 Le dépôt reste exclusivement local jusqu'à la qualification sur une VM temporaire. Sa publication distante relève d'une décision humaine avant le déploiement Ranrupt.
 

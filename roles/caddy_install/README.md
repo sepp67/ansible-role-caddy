@@ -15,7 +15,7 @@ avec systemd. La configuration des publications relève du rôle
 
 | Variable | Défaut | Rôle |
 |---|---|---|
-| `caddy_version` | `""` | Version exacte du paquet (ex. `"2.10.2"`). Vide : dernière version disponible à la première installation, puis aucun changement. |
+| `caddy_version` | `""` | Version exacte du paquet (ex. `"2.11.8"`). Vide : dernière version disponible à la première installation, puis aucun changement. |
 | `caddy_upgrade` | `false` | Mise à jour vers la dernière version du dépôt. Ignorée si `caddy_version` est renseignée. |
 
 ## Installation
@@ -53,22 +53,34 @@ modifie rien. La clé n'est téléchargée qu'en son absence.
 | Situation | Comportement |
 |---|---|
 | Première installation, `caddy_version` vide | Dernière version stable du dépôt. |
-| Convergence ordinaire | Aucune mise à jour du paquet ni du cache APT. |
-| `caddy_version: "X.Y.Z"` | Installe cette version, par mise à jour ou rétrogradation. |
+| Convergence ordinaire, `caddy_version` vide | Aucune mise à jour du paquet, même si une version plus récente est disponible. Le cache APT n'est pas rafraîchi. |
+| `caddy_version: "X.Y.Z"` | Installe exactement cette version, par mise à jour ou par rétrogradation explicite. Le cache APT est rafraîchi à chaque convergence ; le paquet n'est pas modifié si la version est déjà installée. |
 | `-e caddy_upgrade=true` | Met à jour vers la dernière version du dépôt. |
+| `caddy_version` et `caddy_upgrade=true` | La version imposée est prioritaire : `caddy_upgrade` est ignorée. |
 
-Exemple de mise à jour ponctuelle :
+Exemples :
 
 ```sh
+# Mise à jour ponctuelle vers la dernière version du dépôt
 ansible-playbook install.yml -e caddy_upgrade=true
+
+# Version imposée (mise à jour ou rétrogradation)
+ansible-playbook install.yml -e caddy_version=2.11.8
 ```
 
+Pour conserver durablement une version imposée, définir `caddy_version` dans
+l'inventaire du dépôt de déploiement plutôt qu'en ligne de commande : une
+convergence ultérieure sans cette variable conserve la version installée, sans
+la mettre à jour.
+
 Le format exact des versions disponibles s'obtient sur la cible avec
-`apt-cache madison caddy`. Lors d'une mise à jour, le paquet redémarre
-lui-même le service selon ses scripts de maintenance. Le rôle ne pose pas de
-verrou `apt-mark hold` : une commande `apt upgrade` manuelle sur la VM mettrait
-Caddy à jour. Par défaut, `unattended-upgrades` ne traite pas ce dépôt
-tiers.
+`apt-cache madison caddy`. Le Caddyfile et les certificats existants sont
+conservés lors d'un changement de version.
+
+Le rôle ne pose pas de verrou APT permanent (`apt-mark hold`) : une mise à
+jour réalisée hors du rôle, par exemple un `apt upgrade` manuel sur la VM,
+peut modifier la version de Caddy. Par défaut, `unattended-upgrades` ne traite
+pas ce dépôt tiers.
 
 ## Certificats
 
@@ -81,6 +93,80 @@ jamais ce répertoire.
 L'adresse email ACME (`caddy_acme_email`) est déclarée par le rôle
 `caddy_configure`, qui génère le Caddyfile définitif. La configuration
 initiale ne publiant aucun domaine, elle n'en a pas besoin.
+
+L'obtention de certificats publics ACME n'a pas encore été qualifiée : voir
+[docs/qualification.md](../../docs/qualification.md).
+
+## Utilisation de certificats TLS locaux
+
+Par défaut, le rôle est destiné à la publication de services utilisant des
+certificats publics obtenus automatiquement par Caddy via ACME.
+
+Dans un environnement utilisant une autorité de certification locale
+(`local_certs` ou `tls internal`), Caddy peut générer ses certificats sans
+privilèges supplémentaires.
+
+En revanche, l'installation automatique du certificat racine dans le magasin
+de confiance du système nécessite des permissions adaptées. Sous Debian, le
+compte de service `caddy` ne dispose pas par défaut des privilèges nécessaires
+à cette opération.
+
+L'administrateur doit alors choisir entre :
+
+- Accorder à Caddy les privilèges strictement nécessaires à l'installation du
+  certificat racine.
+- Installer manuellement le certificat racine dans les magasins de confiance
+  concernés.
+- Fournir explicitement le certificat racine aux clients, par exemple avec
+  `curl --cacert`.
+
+Le rôle Ansible ne modifie pas automatiquement les permissions du compte de
+service et ne déploie pas l'autorité de certification locale sur les machines
+clientes.
+
+L'échec de l'installation automatique du certificat racine n'empêche pas Caddy
+de générer et de présenter ses certificats HTTPS locaux.
+
+### Exemple de vérification HTTPS sans modification du magasin de confiance
+
+Cette méthode a été utilisée et validée lors de la campagne de qualification
+SIMPL-05.
+
+Depuis le poste client, récupérer le certificat racine public généré par
+Caddy :
+
+```bash
+ssh vm-caddy-test \
+    'sudo cat /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt' \
+    > caddy-root.crt
+```
+
+Vérifier ensuite une publication HTTPS en fournissant explicitement le
+certificat racine à `curl` :
+
+```bash
+curl -fsS --cacert caddy-root.crt \
+    --resolve website.test:443:192.168.122.30 \
+    https://website.test/
+```
+
+L'option `--resolve` permet de tester un domaine sans modifier la
+configuration DNS du poste client.
+
+Adapter le nom de la VM, le domaine et l'adresse IP à l'environnement
+concerné. Ces valeurs proviennent du laboratoire de qualification.
+
+Seul le certificat public `root.crt` doit être récupéré. Ne jamais copier ni
+distribuer la clé privée de l'autorité de certification (`root.key`).
+
+Cette méthode permet de vérifier la validité des certificats HTTPS sans
+modifier les permissions du compte `caddy`, sans installer le certificat
+racine dans le magasin de confiance du système et sans désactiver la
+vérification TLS.
+
+Les deux autres méthodes, fondées sur l'adaptation des privilèges ou
+l'installation manuelle dans le magasin de confiance, n'ont pas été testées
+durant la campagne SIMPL-05.
 
 ## Journalisation
 

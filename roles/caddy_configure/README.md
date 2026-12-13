@@ -104,13 +104,47 @@ La compression des archives est le comportement par défaut de Caddy.
 `compress: false` ajoute `roll_uncompressed`. Caddy convertit `roll_size` en
 mébioctets et `roll_keep_for` en jours entiers (168h = 7 jours).
 
-Le journal de fonctionnement reçoit les événements du service, dont
-l'obtention et le renouvellement des certificats (journaux `tls` et
-`tls.obtain`). Les requêtes, journalisées via les loggers `http.log.access`,
-ne figurent que dans `access.log`. Caddy masque par défaut les en-têtes
-`Authorization`, `Proxy-Authorization`, `Cookie` et `Set-Cookie` dans le
-journal des requêtes. Les chaînes de requête des URL sont en revanche
+Répartition des événements, conforme au comportement natif de Caddy et
+observée lors de la qualification :
+
+| Événement | Journal |
+|---|---|
+| Démarrage, rechargement, erreurs, gestion des certificats (TLS, ACME) | `caddy.log` |
+| Requêtes HTTPS traitées par les sites publiés | `access.log` |
+| Redirections déclarées dans les fiches (`redirects`) | `access.log`, car elles sont traitées par les sites HTTPS |
+| Redirections automatiques HTTP vers HTTPS générées par Caddy (port 80) | `caddy.log` |
+
+Les redirections automatiques HTTP vers HTTPS ne passent pas par les sites
+publiés et n'importent donc pas le snippet `(access_log)`. Ce comportement
+natif est conservé.
+
+Selon la documentation de Caddy, les en-têtes `Authorization`,
+`Proxy-Authorization`, `Cookie` et `Set-Cookie` sont masqués par défaut dans
+le journal des requêtes. Les chaînes de requête des URL sont en revanche
 journalisées telles quelles.
+
+### Modification des paramètres de rotation
+
+Un rechargement de Caddy ne suffit pas à appliquer de nouveaux paramètres de
+rotation (`caddy_log_runtime`, `caddy_log_access`) aux journaux déjà ouverts.
+Lorsque ces paramètres sont modifiés, l'administrateur doit prévoir un
+redémarrage manuel de Caddy après la convergence Ansible :
+
+```bash
+sudo systemctl restart caddy
+```
+
+Puis vérifier l'état du service :
+
+```bash
+sudo systemctl is-active caddy
+```
+
+Ce redémarrage est une opération de maintenance explicite et peut entraîner
+une interruption temporaire du service. Le rôle ne le déclenche pas.
+
+Les modifications ordinaires des publications restent appliquées par
+rechargement automatique, sans redémarrage.
 
 Le contenu généré est déterministe : il n'inclut ni horodatage ni donnée
 variable.
@@ -124,7 +158,14 @@ validate: caddy validate --config %s --adapter caddyfile
 ```
 
 La validation porte sur le fichier temporaire, avant tout remplacement. En cas
-d'échec, le fichier actif reste inchangé.
+d'échec, le fichier actif reste inchangé et le service continue avec la
+configuration en cours.
+
+Avec `backup: true`, le module `template` crée sa sauvegarde avant d'exécuter
+la validation. Un échec de validation peut donc laisser une sauvegarde
+redondante `Caddyfile.*~` du fichier actif, identique à celui-ci. Ce
+comportement natif d'Ansible est conservé. Ces sauvegardes peuvent être
+supprimées manuellement.
 
 La validation s'exécute en root, alors que le service tourne sous le compte
 `caddy`. `caddy validate` ouvre les fichiers de journaux déclarés et les
@@ -139,7 +180,7 @@ existent déjà. La validation peut créer un répertoire de données Caddy prop
 Une convergence sans modification des fiches ni des variables ne change rien
 et ne recharge pas Caddy. Si le Caddyfile change, Caddy est rechargé par
 `systemctl reload caddy`, qui exécute `caddy reload` et applique la
-configuration sans interruption. Le rechargement est une tâche du même bloc,
+configuration sans redémarrage du processus Caddy. Le rechargement est une tâche du même bloc,
 pas un handler différé, afin que son échec déclenche le rollback.
 
 ## Rollback
@@ -158,6 +199,12 @@ issues, toutes signalées en échec :
 Lorsque `caddy reload` échoue, Caddy conserve en mémoire la configuration en
 cours. La restauration remet le fichier sur disque en cohérence avec elle.
 
+Même lorsque le rollback réussit, la convergence Ansible se termine en échec :
+le déploiement demandé n'a pas été appliqué. Ce comportement a été vérifié
+lors de la qualification par un échec réel du reload, provoqué par un conflit
+de port. La continuité ininterrompue du service pendant le rollback n'a pas
+été mesurée.
+
 ## Limites opérationnelles
 
 - Une validation réussie atteste seulement que Caddy accepte la configuration.
@@ -168,9 +215,11 @@ cours. La restauration remet le fichier sur disque en cohérence avec elle.
 - Un reload réussi ne garantit pas non plus la disponibilité effective des
   services.
 - Les sauvegardes `Caddyfile.*~` s'accumulent dans `/etc/caddy` à chaque
-  changement. Le module `template` en crée une aussi lorsque la validation
-  échoue : elle est produite avant la validation, sans que le fichier actif
-  soit modifié. Aucun nettoyage automatique n'est prévu.
+  changement, ainsi qu'après un échec de validation (voir
+  [Validation](#validation)). Aucun nettoyage automatique n'est prévu.
+- Une modification des paramètres de rotation des journaux nécessite un
+  redémarrage manuel (voir
+  [Modification des paramètres de rotation](#modification-des-paramètres-de-rotation)).
 - Le rollback restaure le fichier précédent, pas les fichiers de journaux ni
   l'état ACME, qui ne sont pas modifiés par le rôle.
 - Le rôle ne pose pas de verrou : ne pas lancer deux convergences

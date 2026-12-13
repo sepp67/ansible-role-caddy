@@ -4,9 +4,9 @@ Une fiche YAML autonome décrit un domaine public. Le rôle
 [`caddy_configure`](../roles/caddy_configure/README.md) lit toutes les fiches
 d'un répertoire et génère un bloc de site par fiche dans l'unique Caddyfile.
 
-Les fiches réelles appartiennent au dépôt de déploiement de chaque
-infrastructure. Elles ne sont pas versionnées ici et doivent être sauvegardées
-indépendamment. Les fiches de [examples/](../examples/) sont fictives
+Les fiches réelles appartiennent au dépôt de déploiement privé de chaque
+infrastructure, où elles sont versionnées. Elles ne figurent jamais dans ce
+dépôt générique public. Les fiches de [examples/](../examples/) sont fictives
 (`example.org`, `192.0.2.0/24`) et servent de référence et de base de tests.
 
 ## Modèle
